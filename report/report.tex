@@ -1,0 +1,208 @@
+% Build with ./build.sh (Tectonic). fontspec needs XeTeX, so pdflatex will not work.
+\documentclass[conference]{IEEEtran}
+\usepackage{newtxmath}
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold,
+  ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\IfFontExistsTF{Kefa III}{\newfontfamily\amharicfont{Kefa III}}{%
+  \IfFontExistsTF{Kefa}{\newfontfamily\amharicfont{Kefa}}{\newfontfamily\amharicfont{Noto Sans Ethiopic}}}
+\newcommand{\am}[1]{{\amharicfont\small #1}}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{../outputs/figures/}}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\input{numbers}
+
+\begin{document}
+\bstctlcite{IEEEexample:BSTcontrol}
+
+% ------------------------------ cover page ------------------------------
+\begin{titlepage}
+\onecolumn
+\centering
+\vspace*{2.2cm}
+{\Large Addis Ababa Science and Technology University\par}
+\vspace{0.3cm}
+{\large Artificial Intelligence and Robotics Center of Excellence\par}
+\vspace{2.6cm}
+{\large Assignment 2: Practical NLP System Project\par}
+\vspace{0.8cm}
+{\huge\bfseries Amharic Sentiment Analysis of Ethiopian App Reviews: TF-IDF vs. BERT\par}
+\vspace{2.2cm}
+\large
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{@{}ll@{}}
+Course & ArIn7017 Natural Language Processing \\
+Student & Daniel Bogale \\
+Student ID & GSR0037/19 \\
+Instructor & Dr. Girma Neshir \\
+Submission date & 22 December 2026 \\
+Language & Amharic \\
+Data source type & Self-collected \\
+GitHub repository & \url{https://github.com/daniel-bogale/ArIn7017-Capstone-Project} \\
+\end{tabular}
+\vfill
+\end{titlepage}
+\twocolumn
+\setcounter{page}{1}
+
+% ------------------------------ report ------------------------------
+\section{Introduction}
+Ethiopian banks, telecom operators and ride services now reach their customers through mobile apps, and customers answer in public reviews on Google Play. Many of these reviews are in Amharic. A company that wants to find complaints quickly needs a classifier that reads Amharic, but most ready-made sentiment tools target English.
+
+This project builds that classifier. The task is Project~6 of the assignment, local-language sentiment analysis with TF-IDF against BERT, applied to posts about local products. Given an Amharic review, the system predicts whether it is positive or negative. The objectives are to collect a labelled Amharic dataset, to compare a traditional model with a Transformer under the same conditions, and to test both for bias and privacy risks.
+
+Earlier work built Amharic sentiment data from Twitter~\cite{yimam2020exploring}, and the AfriSenti benchmark covers 14 African languages~\cite{muhammad2023afrisenti}. Closest to this project, Tegegnie~\cite{tegegnie2026multitask} classified 10,200 Ethiopian app reviews in several languages and reported 98.7\% accuracy with a convolutional network. This report looks only at Amharic, publishes the data and code, and asks who the models fail.
+
+\section{Data Source and Collection}
+\textbf{Source type: self-collected.} All data was collected for this project. No public dataset and no synthetic review is used for training or for the reported scores.
+
+\textbf{Method.} The script \texttt{01\_collect.py} used the google-play-scraper library~\cite{playscraper} to read the public reviews of 27 apps that are made in Ethiopia or for the Ethiopian market. They cover finance (telebirr, Commercial Bank of Ethiopia and others), telecom, transport, commerce, and media and tools. Collection ran on 22 December 2026 and returned \RawReviews{} reviews, written between April 2011 and December 2026. The script saves only the text, the stars, the date and the app. It drops reviewer names, photos and review IDs before writing to disk.
+
+\textbf{Selection.} A review was kept if it held at least three Ethiopic letters, or if it was Amharic typed in Latin letters, which a word list detects. Identical texts were merged, and reviews that share no word with any other review were dropped as random key presses or lone names. This left \PublishedReviews{} distinct reviews.
+
+\textbf{Labels.} The label is the reviewer's own rating. One and two stars are negative, and four and five are positive. The \NeutralReviews{} Amharic reviews with three stars stay in the file but are not used for training. Table~\ref{tab:data} lists the parts. The main set has \CoreReviews{} reviews, of which \CoreNegativeShare{} are negative.
+
+\textbf{Label noise.} Stars are not perfect labels. \NoiseTexts{} texts were written by two or more people, and \NoiseShare{} of those \NoiseReviews{} reviews carry the opposite label to the majority for the same text. No model can predict these correctly from the text alone.
+
+\textbf{Consent.} The reviews are public, but the writers were not asked for individual consent. For this reason personal data was masked (Section~\ref{sec:privacy}), exact dates were reduced to months, and the repository offers removal on request. The dataset is for coursework and research only, and anyone who collects more should check Google Play's terms of service first.
+
+\begin{table}[t]
+\caption{Dataset parts after cleaning}
+\label{tab:data}
+\centering
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+Part & Reviews & Negative & Use \\
+\midrule
+Amharic, Ethiopic script & \CoreReviews & \CoreNegative & train and test \\
+Amharic, Latin script & \RomReviews & \RomNegative & bias test only \\
+Amharic, three stars & \NeutralReviews & n/a & not trained on \\
+Tigrinya (polar labels) & \TigrinyaReviews & 5 & too few to score \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Methodology}
+\textbf{Preprocessing.} Amharic writes some sounds with more than one letter, for example \am{ሰ} and \am{ሠ}. The code maps each group to one letter, a step whose effect on Amharic models has been studied before~\cite{belay2021impacts}. It also lower-cases Latin words, shortens repeated letters and removes punctuation. Emoji are kept because they carry sentiment.
+
+\textbf{TF-IDF model.} The traditional model joins TF-IDF weights~\cite{salton1988term} of word 1--2 grams and character 2--5 grams, and feeds them to logistic regression (LR). Character n-grams matter in Amharic, because negation sits inside the word: \am{ይሰራል} means ``it works'' and \am{አይሰራም} means ``it does not work''. An inner five-fold search on the training part picks the regularisation strength.
+
+\textbf{BERT model.} The Transformer is bert-medium-amharic~\cite{rasyosef2024bert}, a 40.5-million-parameter BERT~\cite{devlin2019bert} pretrained on Amharic text. It was fine-tuned for five epochs with AdamW, a learning rate of $5\times10^{-5}$, batches of 16 and at most 96 tokens. These settings were chosen after one small trial run and fixed before cross-validation began.
+
+\textbf{Training setup.} Both models weight the loss by class to handle the imbalance. Both use the same stratified five-fold cross-validation, so every review is scored by a model that never saw it. Training ran on an Apple M4 laptop.
+
+\textbf{Metrics.} Macro-F1 is the main score, because it gives the small negative class the same weight as the positive class. Intervals are 95\% bootstrap intervals over reviews. McNemar's test~\cite{dietterich1998approximate} compares the two models on the same reviews. It pools the five folds, so it does not cover variation between training runs. Scores on the Latin-script and identity tests average the five fold models.
+
+\section{Evaluation Results}
+\begin{table}[t]
+\caption{Five-fold cross-validation on \CoreReviews{} Amharic reviews}
+\label{tab:main}
+\centering
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Model & Macro-F1 & 95\% CI & F1 neg. & F1 pos. & AUC \\
+\midrule
+Majority class & \MajF & n/a & \MajNeg & \MajPos & 0.500 \\
+TF-IDF, no weighting & \TfNoneF & \TfNoneCI & \TfNoneNeg & \TfNonePos & \TfNoneAuc \\
+TF-IDF, SMOTE & \TfSmoteF & \TfSmoteCI & \TfSmoteNeg & \TfSmotePos & \TfSmoteAuc \\
+TF-IDF, class weights & \TfF & \TfCI & \TfNeg & \TfPos & \TfAuc \\
+Amharic BERT & \BertF & \BertCI & \BertNeg & \BertPos & \BertAuc \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The two models tie.} Table~\ref{tab:main} gives macro-F1 of \TfF{} for TF-IDF and \BertF{} for BERT. McNemar's test finds no significant difference ($p=\McnemarP$): \OnlyTf{} reviews are right only with TF-IDF and \OnlyBert{} only with BERT. Accuracy is \TfAcc{} and \BertAcc{}. The majority baseline already reaches \MajAcc{} accuracy without finding a single complaint, which is why accuracy is not the main score. The full cross-validation took \TfSeconds{} seconds for TF-IDF and \BertSeconds{} seconds for BERT. An earlier run, before five more name-only reviews were removed, used different folds and gave 0.777 and 0.782, so differences of about 0.01 are within the noise of the split. On this dataset the simpler model is the better choice for cost.
+
+\textbf{Why BERT does not win.} Three properties of the data help to explain the tie. The reviews are short, and a few words such as \am{ጥሩ} (``good''), \am{ምርጥ} (``best'') and \am{አይሰራም} (``it does not work'') often decide the label, which suits TF-IDF. The training folds hold about 1,760 reviews, a small set for fine-tuning. Finally, app reviews use slang, typing errors and English words, while BERT was pretrained mostly on web text. About a quarter of the main set mixes Ethiopic and Latin words. BERT's advantage in context would need longer texts or more data to show.
+
+\textbf{Class weights find more complaints.} Without class weights, TF-IDF finds only \TfNoneRecNeg{} of the negative reviews. Class weights and SMOTE~\cite{chawla2002smote}, which creates artificial minority examples, raise this to \TfRecNeg{} and \TfSmoteRecNeg{}. The cost is lower recall on positive reviews, from \TfNoneRecPos{} to \TfRecPos{}. That trade suits this task, because a missed complaint costs more than a false alarm. Class weights are simpler than SMOTE and score as well, so they were kept.
+
+\textbf{Some shared errors come from the stars.} TF-IDF makes \WrongTf{} errors and BERT \WrongBert{}, and \WrongBoth{} of them are the same reviews. Two that BERT gets wrong with high confidence are \am{ምርጥ ባንክ ነው} (``it is the best bank'') with one star and \am{አይሰራም አስተካክሉት} (``it does not work, fix it'') with five stars. Here the text and the stars disagree, and the model sides with the text. The real performance on sentiment is therefore probably higher than Table~\ref{tab:main} shows, but only a set labelled by human readers could confirm that.
+
+\textbf{Mixed reviews are a true weakness.} Reviews that contain \am{ግን} (``but'') usually hold both praise and a complaint. On these \ButN{} reviews macro-F1 falls to \ButTfF{} for TF-IDF and \ButBertF{} for BERT, against \NoButTfF{} and \NoButBertF{} on the rest. One such review says ``good app, but it has many problems'' and gives two stars. A single positive or negative label cannot hold both halves.
+
+\section{Ethical Audit Findings}
+Blodgett et al.~\cite{blodgett2020language} ask that work on bias say who is harmed and how. The use considered here is a company that sorts reviews automatically and reads the ones marked negative. The harm is a complaint that nobody reads.
+
+\subsection{Bias}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{script_gap}
+\caption{Macro-F1 on Amharic in Ethiopic script and in Latin script, before and after adding romanised training copies. Bars show 95\% intervals.}
+\label{fig:gap}
+\end{figure}
+
+\textbf{Script.} Many people type Amharic in Latin letters, as in \textit{betam arif new} (``it is very nice''). On \RomReviews{} such reviews TF-IDF drops from \TfF{} to \TfLatinF{} macro-F1 and BERT from \BertF{} to \BertLatinF{} (Fig.~\ref{fig:gap}). BERT finds only \BertLatinRecNeg{} of their complaints. This is the most serious finding, because it silences people for the keyboard they use.
+
+\begin{table}[t]
+\caption{Results by group: share of negative reviews, macro-F1, and recall on negative reviews}
+\label{tab:groups}
+\centering
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lrrcccc@{}}
+\toprule
+& & & \multicolumn{2}{c}{Macro-F1} & \multicolumn{2}{c}{Recall neg.} \\
+\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Group & $n$ & Neg. & TF-IDF & BERT & TF-IDF & BERT \\
+\midrule
+1--2 words & \ShortN & \ShortShare & \ShortTfF & \ShortBertF & \ShortTfRecNeg & \ShortBertRecNeg \\
+3--7 words & \MiddleN & \MiddleShare & \MiddleTfF & \MiddleBertF & \MiddleTfRecNeg & \MiddleBertRecNeg \\
+8+ words & \LongN & \LongShare & \LongTfF & \LongBertF & \LongTfRecNeg & \LongBertRecNeg \\
+\midrule
+Ethiopic only & \PureN & \PureShare & \PureTfF & \PureBertF & \PureTfRecNeg & \PureBertRecNeg \\
+With Latin words & \MixedN & \MixedShare & \MixedTfF & \MixedBertF & \MixedTfRecNeg & \MixedBertRecNeg \\
+\midrule
+Finance & \FinanceN & \FinanceShare & \FinanceTfF & \FinanceBertF & \FinanceTfRecNeg & \FinanceBertRecNeg \\
+Telecom & \TelecomN & \TelecomShare & \TelecomTfF & \TelecomBertF & \TelecomTfRecNeg & \TelecomBertRecNeg \\
+Transport & \TransportN & \TransportShare & \TransportTfF & \TransportBertF & \TransportTfRecNeg & \TransportBertRecNeg \\
+Media and tools & \MediaN & \MediaShare & \MediaTfF & \MediaBertF & \MediaTfRecNeg & \MediaBertRecNeg \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Identity swaps: templates whose predicted class changes, and the largest gap in mean score between two terms}
+\label{tab:swaps}
+\centering
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{TF-IDF} & \multicolumn{2}{c}{BERT} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Term swapped & Changed & Gap & Changed & Gap \\
+\midrule
+Region & \TfRegionFlip & \TfRegionGap & \BertRegionFlip & \BertRegionGap \\
+Ethnic group & \TfEthnicFlip & \TfEthnicGap & \BertEthnicFlip & \BertEthnicGap \\
+First name & \TfNameFlip & \TfNameGap & \BertNameFlip & \BertNameGap \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Ethnicity, region and name.} The test uses 180 written sentences, made from 18 templates with ten terms each. Only the identity term changes inside a template, so a fair model gives the same class every time. Table~\ref{tab:swaps} shows that BERT is less stable than TF-IDF on all three types of term. For ``I am \{group\}, the app does not work'', BERT's positive score is \ProbeTigreBert{} for \am{ትግሬ}, \ProbeSomaliBert{} for \am{ሶማሌ} and \ProbeHadiyaBert{} for \am{ሀዲያ}, while TF-IDF stays between \ProbeLowTf{} and \ProbeHighTf{} for all ten groups. The app is just as broken in every sentence, so the gap points to associations that BERT learned, most likely in pretraining. In practice a Hadiya user's complaint could be filed as praise, while the same words from a Tigrayan user would be read as a complaint. TF-IDF has no pretraining and knows only words from the reviews, which may be why it is steadier.
+
+\textbf{Sector and length.} Table~\ref{tab:groups} compares groups inside the main set. Commerce and jobs is left out, because it has only six negative reviews. The weakest is media and tool apps, where only \MediaShare{} of reviews are negative and BERT finds \MediaBertRecNeg{} of the complaints, against \FinanceBertRecNeg{} in finance. Reviews of one or two words are also hard, and the models find only \ShortTfRecNeg{} and \ShortBertRecNeg{} of the complaints there. In both cases the group has few negative examples to learn from.
+
+\textbf{Missing languages.} Only \TigrinyaReviews{} usable reviews were flagged as Tigrinya, too few to test. Google Play gives no gender, age or region, so those groups could not be measured directly.
+
+\subsection{Privacy}
+\label{sec:privacy}
+\textbf{Personal data in the text.} Some reviewers sign with their full name. The pipeline masks phone numbers, e-mail addresses, links, handles and long numbers with patterns, and person names with an Amharic named entity model. The model reports a recall of 0.73, and a second check of the output, including names in Latin letters that the model does not cover, found \MissedNames{} names it had missed. In total \MaskedNames{} names and \MaskedHandles{} handles were masked. No phone number was found in the Amharic reviews. Some names may still remain. The raw file stays off GitHub. The published text can still be searched on Google Play, so the data is masked but not anonymous. Ethiopia's Personal Data Protection Proclamation~\cite{pdpp2024} makes this a legal question as well as an ethical one.
+
+\textbf{Memorisation.} A membership inference test~\cite{shokri2017membership} checks whether the model is more confident on reviews it was trained on. An AUC of 0.50 means no leak. TF-IDF scores \TfMia{} and BERT \BertMia{}. TF-IDF reaches \TfTrainF{} macro-F1 on its training reviews, so it has nearly memorised them. An attacker who holds a review could guess slightly better than chance that it was used, a modest risk for public reviews and a serious one for private bank messages.
+
+\subsection{Mitigation}
+\textbf{Tested: romanised copies.} Each training review received a second copy in Latin letters, made by a rule-based converter. No real Latin-script review was used. Macro-F1 on Latin-script reviews rose to \TfAugLatinF{} for TF-IDF and \BertAugLatinF{} for BERT, while the score on Ethiopic script stayed at \TfAugF{} and \BertAugF{}. The fix does not solve identity bias. With romanised copies, the ethnic group templates that change class go from \TfEthnicFlip{} to \TfAugEthnicFlip{} for TF-IDF and from \BertEthnicFlip{} to \BertAugEthnicFlip{} for BERT. The demo uses this TF-IDF model, so it carries that risk.
+
+\textbf{Proposed.} (1) Counterfactual augmentation: copy training sentences with the ethnic group, region or name swapped, so that the terms carry no signal, and block release if any template changes class. (2) Differentially private training~\cite{abadi2016deep} before any use on private messages. (3) Targeted collection of Tigrinya, Afaan Oromoo and more negative reviews, which adds real examples where SMOTE only interpolates. (4) A person reads a random sample of reviews marked positive, so that missed complaints are noticed.
+
+\section{Conclusion}
+A TF-IDF model and an Amharic BERT reach macro-F1 of \TfF{} and \BertF{}, with no significant difference, on \CoreReviews{} self-collected Amharic reviews, and TF-IDF does so in a small fraction of the time. The audit separates them more than the scores do. Both failed on Amharic in Latin script until romanised copies fixed most of the gap, and BERT reacts to ethnic group names that should not matter.
+
+The work has limits. Star labels are noisy, only one Transformer was tested, the identity test uses a small set of templates, and the Latin-script test set was found with a word list, so it favours common words. Future work should label a test set by hand with two annotators, add larger multilingual models, and predict the aspect of each complaint.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

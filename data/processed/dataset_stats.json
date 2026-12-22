@@ -1,0 +1,14 @@
+{
+  "raw_reviews": 63266,
+  "kept_reviews": 3348,
+  "distinct_reviews": 2837,
+  "dropped_without_shared_words": 282,
+  "published_reviews": 2555,
+  "first_date": "2011-04-10",
+  "last_date": "2026-12-21",
+  "label_noise": {
+    "repeated_texts": 110,
+    "reviews": 542,
+    "minority_share": 0.09409594095940954
+  }
+}
